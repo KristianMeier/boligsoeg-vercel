@@ -10,6 +10,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/t.db")
     monkeypatch.setenv("APP_PASSWORD", "hemmeligt")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setenv("ENABLE_BACKGROUND", "false")  # ingen rigtige baggrundsjobs/netværk i tests
     get_settings.cache_clear()
     db.reset_engine()
     from app.main import app

@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     max_adds_per_day: int = 30
     comparison_debounce_s: float = 5.0
     scrape_min_interval_s: float = 2.0
+    chromium_path: str = ""  # valgfri: eksisterende Chromium-binær til Playwright
     enable_background: bool = True  # slås fra i tests
 
     @property

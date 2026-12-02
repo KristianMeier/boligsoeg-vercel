@@ -13,7 +13,7 @@ cp .env.example .env          # udfyld ANTHROPIC_API_KEY og APP_PASSWORD
 # backend (Python 3.12+)
 cd backend
 python -m venv .venv && . .venv/bin/activate
-pip install -e '.[dev]' && playwright install chromium
+pip install -e '.[dev]' && playwright install chromium   # eller CHROMIUM_PATH=/sti/til/chromium
 uvicorn app.main:app --reload --port 8000
 
 # frontend (nyt terminalvindue) – proxy /api til backend
@@ -45,11 +45,17 @@ cd frontend && npm test && npm run lint && npm run build && npm run e2e   # e2e 
 
 ## Vigtigt at vide
 
-- **Scraper-fixtures er syntetiske.** Udviklingsmiljøet kunne ikke nå boligsiden.dk, så `backend/tests/fixtures/` er
-  genereret af `tests/make_fixtures.py` og efterligner kun det beskrevne RSC-format. Hent de 7 ægte sider
-  (`curl -A 'Mozilla/5.0' <url> > fixture.html`), læg dem i fixtures, og ret parseren (`app/scraper.py`) til testene er grønne.
-  Især ukendt: nøglenavne til offentlig vurdering, mægler, åbent hus, skole og prishistorik.
-- Mangler koordinater i parsingen, slås de op via DAWA (Danmarks Adresser); de tages aldrig fra "lignende boliger".
+- **Boligsiden ligger bag Cloudflare.** Almindelig HTTP-hentning får 403 ("Just a moment…") fra datacenter-IP'er, så appen
+  husker det i en time og går direkte til headless Chromium (4–8 s pr. bolig). Det virkede fra udviklingsmiljøet, men
+  Cloudflare kan behandle andre hosting-IP'er anderledes – test på jeres hosting. Appen forsøger ikke at omgå beskyttelsen
+  ud over at åbne siden som en almindelig browser.
+- **Fixtures er ægte.** `tests/fixtures/real-*.html.gz` / `.txt` er gemt med `python scripts/save_fixtures.py` (1 side ad
+  gangen, 2 s pause). Testene krydstjekker payload-parseren mod den synlige tekst for alle 7 boliger. Genhent, hvis
+  Boligsiden ændrer format. Bemærk at åbent hus kun er set som tekst, så payload-stien udfylder det ikke.
+- `days_on_market` er "Til salg i alt" (`timeOnMarket.total.days`), ikke dage hos nuværende mægler (Elletoften: 633 vs. 280).
+- Offentlig vurdering er den foreløbige 2024-vurdering (`preliminaryPropertyValuation2024`), og første udbudspris er
+  den nyeste "Udbudt til salg" i prishistorikken.
+- Mangler koordinater, slås de op via DAWA (Danmarks Adresser); de tages aldrig fra "lignende boliger".
 - Tjek Boligsidens vilkår for automatiseret hentning. Appen henter én side ad gangen (min. 2 s mellem kald) og kun til privat brug.
 - Claude-kald fejler blødt: boligen gemmes, og UI viser "Vurdering mangler – prøv igen".
 - Afstande til stationer er fugleflugt.

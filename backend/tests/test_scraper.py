@@ -1,3 +1,4 @@
+import gzip
 from pathlib import Path
 
 import pytest
@@ -36,21 +37,6 @@ def test_payload_without_own_home_returns_none():
     )
 
 
-def test_parse_text_labels():
-    res = scraper.parse_text(
-        (FX / "vandtaarnsvej-38.txt").read_text(encoding="utf-8"), '<svg title="Energimærke C">', URL
-    )
-    f = res.fields
-    assert f["price"] == 6495000
-    assert f["housing_area"] == 112 and f["weighted_area"] == 113.25 and f["lot_area"] == 414
-    assert f["public_valuation"] == 4840000
-    assert f["monthly_expense"] == 4528 and f["down_payment"] == 325000
-    assert f["days_on_market"] == 99
-    assert f["energy_label"] == "C"
-    assert f["nearest_school"] == "Søborg Skole" and f["nearest_school_m"] == 650
-    assert f["original_price"] == 6795000
-
-
 @pytest.mark.parametrize(
     "raw,expected",
     [
@@ -83,7 +69,7 @@ def test_scrape_uses_http_when_complete(monkeypatch):
 
 def test_scrape_falls_back_to_browser(monkeypatch):
     page = (FX / "kun-lignende.html").read_text(encoding="utf-8")
-    text = (FX / "vandtaarnsvej-38.txt").read_text(encoding="utf-8")
+    text = (FX / "real-vandtaarnsvej-38-2860-soeborg.txt").read_text(encoding="utf-8")
     monkeypatch.setattr(scraper, "fetch_html", lambda u: page)
     monkeypatch.setattr(scraper, "fetch_browser", lambda u: (page, text))
     monkeypatch.setattr(scraper, "geocode", lambda a, z: (55.737, 12.502))
@@ -100,3 +86,89 @@ def test_scrape_gone(monkeypatch):
     monkeypatch.setattr(scraper, "fetch_html", gone)
     with pytest.raises(scraper.HomeGone):
         scraper.scrape(URL)
+
+
+# ------------------------------------------------ ægte sider (gemt med scripts/save_fixtures.py)
+
+SLUGS = [
+    "vandtaarnsvej-38-2860-soeborg",
+    "pilevaenget-6-2800-kongens-lyngby",
+    "moellestien-17-2800-kongens-lyngby",
+    "elletoften-8-2800-kongens-lyngby",
+    "aeblegaarden-21-2800-kongens-lyngby",
+    "peder-hesselsvej-30-2880-bagsvaerd",
+    "graevlingestien-23a-2880-bagsvaerd",
+]
+
+
+def real(slug: str) -> tuple[str, str, str]:
+    html = gzip.open(FX / f"real-{slug}.html.gz", "rt", encoding="utf-8").read()
+    text = (FX / f"real-{slug}.txt").read_text(encoding="utf-8")
+    return html, text, f"https://www.boligsiden.dk/adresse/{slug}"
+
+
+def test_real_vandtaarnsvej_matches_expected_values():
+    html, _, url = real("vandtaarnsvej-38-2860-soeborg")
+    res = scraper.parse_payload(html, url)
+    assert res and res.status == "active" and res.complete
+    f = res.fields
+    assert (f["price"], f["housing_area"], f["weighted_area"], f["lot_area"]) == (6495000, 112, 113.25, 414)
+    assert (f["rooms"], f["toilets"], f["year_built"], f["energy_label"]) == (4, 1, 1956, "C")
+    assert (f["monthly_expense"], f["down_payment"], f["public_valuation"]) == (4528, 325000, 4840000)
+    assert f["days_on_market"] == 99 and f["lat"] == 55.737392 and f["lon"] == 12.502246
+    assert f["original_price"] == 6995000 and f["property_type"] == "Rækkehus"
+    assert (f["address"], f["postal_code"], f["city"]) == ("Vandtårnsvej 38", "2860", "Søborg")
+    assert f["realtor"] == "danbolig Søborg"
+
+
+@pytest.mark.parametrize("slug", SLUGS)
+def test_real_payload_agrees_with_visible_text(slug):
+    """Payload (JSON) og synlig tekst er to uafhængige kilder – de skal give samme tal."""
+    html, text, url = real(slug)
+    payload = scraper.parse_payload(html, url)
+    assert payload is not None and payload.complete
+    txt = scraper.parse_text(text, html, url)
+    shared = [
+        "price",
+        "housing_area",
+        "weighted_area",
+        "lot_area",
+        "monthly_expense",
+        "down_payment",
+        "days_on_market",
+        "rooms",
+        "toilets",
+        "year_built",
+        "public_valuation",
+        "original_price",
+        "address",
+        "postal_code",
+        "city",
+        "energy_label",
+    ]
+    for k in shared:
+        assert payload.fields.get(k) == txt.fields.get(k), (slug, k, payload.fields.get(k), txt.fields.get(k))
+    assert txt.fields["nearest_school"] and txt.fields["nearest_school_m"] > 0
+    assert 55.6 < payload.fields["lat"] < 55.9 and 12.3 < payload.fields["lon"] < 12.7
+
+
+def test_real_text_extras():
+    _, text, url = real("vandtaarnsvej-38-2860-soeborg")
+    t = scraper.parse_text(text, "", url)
+    assert t.fields["nearest_school"] == "Buddinge Skole" and t.fields["nearest_school_m"] == 464
+    assert "højere end gns" in (t.area_stats or "")
+    _, text2, url2 = real("aeblegaarden-21-2800-kongens-lyngby")
+    assert scraper.parse_text(text2, "", url2).fields["open_house"].startswith("Åbent hus d. 6/12")
+
+
+def test_real_browser_path_end_to_end(monkeypatch):
+    html, text, url = real("vandtaarnsvej-38-2860-soeborg")
+    monkeypatch.setattr(scraper, "_http_blocked_until", 0.0)
+    monkeypatch.setattr(scraper, "fetch_html", lambda u: (_ for _ in ()).throw(scraper.ScrapeError("403")))
+    monkeypatch.setattr(scraper, "fetch_browser", lambda u: (html, text))
+    res = scraper.scrape(url)
+    assert (
+        res.used_browser
+        and res.fields["lat"] == 55.737392
+        and res.fields["nearest_school"] == "Buddinge Skole"
+    )

@@ -69,24 +69,3 @@ main_case = {
 (OUT / "kun-lignende.html").write_text(
     page("Elletoften 8, 2800 Kongens Lyngby - Boligsiden", [decoy]), encoding="utf-8"
 )
-
-(OUT / "vandtaarnsvej-38.txt").write_text(
-    """Vandtårnsvej 38
-6.495.000 kr.
-Boligareal: 112 m²
-Vægtet areal: 113.25 m²
-Grund: 414 m²
-Værelser: 4
-Toiletter: 1
-Opført: 1956
-Offentlig vurdering 2024: 4.840.000 kr.
-Ejerudgift 4.528 kr/md
-Udbetaling 325.000 kr.
-Til salg i alt: 99 dage
-Nærmeste skole: Søborg Skole 650 m
-Boligens historie
-15. okt. 2026 Prisændring 6.495.000 kr.
-10. sep. 2026 Udbudt 6.795.000 kr.
-""",
-    encoding="utf-8",
-)

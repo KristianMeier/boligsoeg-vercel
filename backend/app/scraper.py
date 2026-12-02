@@ -216,7 +216,38 @@ def _open_house(flat: dict) -> str | None:
     return None
 
 
+def _coords(flat: dict) -> tuple[float | None, float | None]:
+    c = flat.get("coordinates")
+    if isinstance(c, dict) and c.get("lat") is not None and c.get("lon") is not None:
+        return _float(c["lat"]), _float(c["lon"])
+    return _float(flat.get("latitude")), _float(flat.get("longitude"))
+
+
+def _address_parts(addr: Any) -> tuple[str, str, str] | None:
+    """Fra case.address: roadName, houseNumber, floor, door, zipCode, cityName."""
+    if not isinstance(addr, dict) or not addr.get("roadName"):
+        return None
+    street = f"{addr['roadName']} {addr.get('houseNumber') or ''}".strip()
+    floor, door = addr.get("floor"), addr.get("door")
+    extra = " ".join(
+        x for x in (f"{floor}." if isinstance(floor, str) and floor.isdigit() else floor, door) if x
+    )
+    if extra:
+        street += f", {extra}"
+    return street, str(addr.get("zipCode") or ""), str(addr.get("cityName") or "")
+
+
+def _days_total(flat: dict) -> int | None:
+    """'Til salg i alt' (alle mæglere/annonceringer) – ellers dage hos nuværende mægler."""
+    tom = flat.get("timeOnMarket")
+    total = ((tom or {}).get("total") or {}).get("days") if isinstance(tom, dict) else None
+    listed = flat.get("daysListed")
+    listed = listed.get("days") if isinstance(listed, dict) else None
+    return _int(total or listed or flat.get("daysOnMarket"))
+
+
 def fields_from_flat(flat: dict, page: str, slug: str) -> dict[str, Any]:
+    lat, lon = _coords(flat)
     f: dict[str, Any] = {
         "price": _int(flat.get("priceCash")),
         "housing_area": _int(flat.get("housingArea")),
@@ -228,23 +259,58 @@ def fields_from_flat(flat: dict, page: str, slug: str) -> dict[str, Any]:
         "energy_label": normalize_energy(flat.get("energyLabel")),
         "monthly_expense": _int(flat.get("monthlyExpense")),
         "down_payment": _int(flat.get("downPayment")),
-        "public_valuation": _int(flat.get("publicValuation") or flat.get("latestValuation")),
-        "days_on_market": _int(flat.get("daysOnMarket")),
-        "lat": _float(flat.get("latitude")),
-        "lon": _float(flat.get("longitude")),
+        "public_valuation": _int(flat.get("latestValuation")),
+        "days_on_market": _days_total(flat),
+        "lat": lat,
+        "lon": lon,
         "realtor": _realtor(flat),
         "open_house": _open_house(flat),
     }
     at = flat.get("addressType")
     if isinstance(at, str):
         f["property_type"] = PROPERTY_TYPES.get(at.lower(), at.capitalize())
-    op = _int(flat.get("initialPrice") or flat.get("originalPrice"))
-    if op:
-        f["original_price"] = op
-    addr = title_address(page) or address_from_slug(slug)
+    addr = _address_parts(flat.get("address")) or title_address(page) or address_from_slug(slug)
     if addr:
         f["address"], f["postal_code"], f["city"] = addr
     return {k: v for k, v in f.items() if v is not None}
+
+
+def _object_at(text: str, pos: int) -> dict | None:
+    try:
+        obj, _ = _decoder.raw_decode(text, pos)
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def find_public_valuation(text: str, address_id: str) -> int | None:
+    """Offentlig vurdering: foreløbig 2024, ellers 2022, ellers gældende."""
+    key = f'"publicValuation":{{"addressID":"{address_id}"'
+    i = text.find(key)
+    obj = _object_at(text, i + len('"publicValuation":')) if i >= 0 else None
+    data = (obj or {}).get("valuationData") or {}
+    for k in (
+        "preliminaryPropertyValuation2024",
+        "preliminaryPropertyValuation2022",
+        "applicablePropertyValuation",
+    ):
+        if data.get(k):
+            return _int(data[k])
+    return None
+
+
+def find_original_price(text: str, slug: str) -> int | None:
+    """Første udbudspris i den aktuelle annoncering: nyeste 'open'-begivenhed på boligens adresse."""
+    for m in re.finditer(r'"events":\[', text):
+        for obj in enclosing_objects(text, m.start(), max_back=40_000, max_levels=3):
+            if obj.get("slug") == slug and isinstance(obj.get("events"), list):
+                opens = sorted(
+                    (e for e in obj["events"] if isinstance(e, dict) and e.get("type") == "open"),
+                    key=lambda e: e.get("at", ""),
+                    reverse=True,
+                )
+                return _int(opens[0].get("price")) if opens else None
+    return None
 
 
 def parse_payload(page: str, url: str) -> ScrapeResult | None:
@@ -255,6 +321,12 @@ def parse_payload(page: str, url: str) -> ScrapeResult | None:
         return None
     flat = flatten(obj)
     res = ScrapeResult(fields=fields_from_flat(flat, page, slug))
+    raw_addr = flat.get("address")
+    addr: dict[str, Any] = raw_addr if isinstance(raw_addr, dict) else {}
+    if addr.get("addressID") and (v := find_public_valuation(text, addr["addressID"])):
+        res.fields["public_valuation"] = v
+    if op := find_original_price(text, slug):
+        res.fields["original_price"] = op
     desc = flat.get("descriptionBody") or flat.get("description")
     res.description = desc if isinstance(desc, str) else None
     status = str(flat.get("caseStatus") or flat.get("status") or "").lower()
@@ -272,65 +344,53 @@ def _m(pattern: str, text: str, flags: int = 0) -> re.Match[str] | None:
 
 
 def parse_text(text: str, page: str = "", url: str = "") -> ScrapeResult:
+    """Parser main.innerText (etiketter som "Boligareal: 112 m²", "4 værelser", "Ejerudgift\n4.528 kr/md")."""
+    text = text.replace("\xa0", " ").replace("\u202f", " ")
     f: dict[str, Any] = {}
 
-    def num(label: str, unit: str, as_float: bool = False) -> None:
-        m = _m(label + r"\s*:?\s*([\d.,]+)\s*" + unit, text, re.I)
-        if m:
-            v = parse_number(m.group(1))
-            if v is not None:
-                f[key_of[label]] = v if as_float else int(round(v))
+    def grab(pattern: str, key: str, kind: str = "int") -> None:
+        m = _m(pattern, text, re.I | re.M)
+        if m and (v := parse_number(m.group(1))) is not None:
+            f[key] = int(round(v)) if kind == "int" else v
 
-    key_of = {
-        r"Boligareal": "housing_area",
-        r"Vægtet areal": "weighted_area",
-        r"Grund": "lot_area",
-        r"Ejerudgift": "monthly_expense",
-        r"Udbetaling": "down_payment",
-        r"Værelser": "rooms",
-        r"Toiletter": "toilets",
-        r"Opført": "year_built",
-    }
-    num(r"Boligareal", r"m²")
-    num(r"Vægtet areal", r"m²", as_float=True)
-    num(r"Grund", r"m²")
-    num(r"Ejerudgift", r"kr")
-    num(r"Udbetaling", r"kr")
-    for lbl, unit in ((r"Værelser", r""), (r"Toiletter", r""), (r"Opført", r"")):
-        num(lbl, unit)
-    if m := _m(r"Offentlig vurdering\s*\d{4}\s*:?\s*([\d.]+)\s*kr", text, re.I):
-        f["public_valuation"] = int(parse_number(m.group(1)) or 0) or None
-    if m := _m(r"Til salg i alt\s*:?\s*(\d+)\s*dag", text, re.I):
-        f["days_on_market"] = int(m.group(1))
-    if (m := _m(r"(?:Kontantpris|Pris)\s*:?\s*([\d.]{5,})\s*kr", text, re.I)) or (
-        m := _m(r"^\s*([\d.]{7,})\s*kr\.?\s*$", text, re.M)
-    ):
+    grab(r"Boligareal\s*:?\s*([\d.,]+)\s*m²", "housing_area")
+    grab(r"Vægtet areal\s*:?\s*([\d.,]+)\s*m²", "weighted_area", "float")
+    grab(r"Grund\s*:?\s*([\d.,]+)\s*m²", "lot_area")
+    grab(r"Ejerudgift\s*:?\s*([\d.,]+)\s*kr", "monthly_expense")
+    grab(r"Udbetaling\s*:?\s*([\d.,]+)\s*kr", "down_payment")
+    grab(r"Offentlig vurdering\s*\d{4}\s*:?\s*([\d.,]+)\s*kr", "public_valuation")
+    grab(r"Til salg i alt\s*:?\s*(\d+)\s*dag", "days_on_market")
+    grab(r"^\s*(\d+)\s+værelser?\s*$", "rooms")
+    grab(r"^\s*(\d+)\s+toilet(?:ter)?\s*$", "toilets")
+    if m := _m(r"^\s*(1[5-9]\d\d|20\d\d)\s*$", text[:1500], re.M):
+        f["year_built"] = int(m.group(1))
+    if m := _m(r"^\s*([\d.]{7,})\s*kr\.?\s*$", text, re.M):
         f["price"] = int(parse_number(m.group(1)) or 0) or None
-    if m := _m(r"Mægler\s*:?\s*([^\n]+)", text):
-        f["realtor"] = m.group(1).strip()
+    # Adresse: linjen før "2860 Søborg"
+    if m := _m(r"^(?P<a>[^\n]+)\n(?P<z>\d{4}) (?P<c>[^\n]+)$", text[:1500], re.M):
+        f["address"], f["postal_code"], f["city"] = m["a"].strip(), m["z"], m["c"].strip()
+    if m := _m(r"^Åbent hus\s+\S[^\n]*", text[:2500], re.M | re.I):
+        f["open_house"] = m.group(0).strip()
     if m := _m(r"Nærmeste skole\s*:?\s*(.+?)\s+([\d.,]+)\s*(km|m)\b", text, re.I):
         f["nearest_school"] = m.group(1).strip()
         d = parse_number(m.group(2)) or 0
         f["nearest_school_m"] = int(d * 1000) if m.group(3).lower() == "km" else int(d)
-    if m := _m(r"Åbent hus\s*:?\s*([^\n]+)", text, re.I):
-        f["open_house"] = m.group(1).strip()
+    elif m := _m(r"Navn\tAfstand[^\n]*\n([^\t\n]+)\t([\d.,]+)\s*(km|m)\b", text):
+        # Tabellen "Skoler ... tæt på boligen": første række er den nærmeste
+        f["nearest_school"] = m.group(1).strip()
+        d = parse_number(m.group(2)) or 0
+        f["nearest_school_m"] = int(d * 1000) if m.group(3).lower() == "km" else int(d)
     if m := _m(r'title="Energimærke\s+([A-G]\d{0,4})"', page):
         f["energy_label"] = normalize_energy(m.group(1))
-    # Prishistorik: første udbudspris = sidste tal i sektionen (nyeste først)
-    if h := _m(r"Boligens historie(.*)", text, re.S | re.I):
-        prices = [int(parse_number(p) or 0) for p in re.findall(r"([\d.]{6,})\s*kr", h.group(1))]
-        prices = [p for p in prices if p]
-        if len(prices) >= 2:
-            f["original_price"] = prices[-1]
-    if url:
-        addr = title_address(page) or address_from_slug(slug_from_url(url))
-        if addr:
-            f["address"], f["postal_code"], f["city"] = addr
+    # Prishistorik (nyeste først): første udbudspris = prisen under den nyeste "Udbudt til salg"
+    if h := _m(r"Boligens historie(.*?)(?:Vis hele historikken|Sammenlign boligen)", text, re.S | re.I):
+        if o := _m(r"Udbudt[^\n]*\n+\s*([\d.]{6,})\s*kr", h.group(1)):
+            f["original_price"] = int(parse_number(o.group(1)) or 0) or None
     res = ScrapeResult(fields={k: v for k, v in f.items() if v is not None}, used_browser=True)
-    if re.search(r"ikke længere til salg|\bsolgt\b", text[:3000], re.I):
+    if re.search(r"ikke længere til salg|\bsolgt\b", text[:600], re.I):
         res.status = "sold"
-    stats = _m(r"([^\n]*pris[^\n]*(?:højere|lavere)[^\n]*gns[^\n]*)", text, re.I)
-    res.area_stats = stats.group(1).strip() if stats else None
+    stats = re.findall(r"[^\n]*(?:højere|lavere) end gns[^\n]*", text, re.I)
+    res.area_stats = " ".join(x.strip() for x in stats[:3]) or None
     res.raw = {"source": "text", "text": text[:20000]}
     return res
 
@@ -357,6 +417,7 @@ def merge(primary: ScrapeResult | None, secondary: ScrapeResult) -> ScrapeResult
 
 _lock = threading.Lock()
 _last_request = 0.0
+_http_blocked_until = 0.0  # Boligsiden bag Cloudflare: spring ren HTTP over et stykke tid
 
 
 def _throttle() -> None:
@@ -381,6 +442,10 @@ def fetch_html(url: str) -> str:
         raise ScrapeError(f"Kunne ikke hente siden: {exc}") from exc
     if r.status_code in (404, 410):
         raise HomeGone("Boligen findes ikke længere på Boligsiden.")
+    if r.status_code in (403, 429, 503) or "Just a moment" in r.text[:400]:
+        global _http_blocked_until
+        _http_blocked_until = time.monotonic() + 3600
+        raise ScrapeError(f"Boligsiden afviste almindelig hentning ({r.status_code}).")
     if r.status_code >= 400:
         raise ScrapeError(f"Boligsiden svarede {r.status_code}.")
     return r.text
@@ -392,7 +457,9 @@ def fetch_browser(url: str) -> tuple[str, str]:
 
     _throttle()
     with sync_playwright() as p:
-        browser = p.chromium.launch(args=["--no-sandbox"])
+        browser = p.chromium.launch(
+            args=["--no-sandbox"], executable_path=get_settings().chromium_path or None
+        )
         try:
             page = browser.new_page(user_agent=UA, locale="da-DK")
             page.goto(url, timeout=int(TIMEOUT * 1000), wait_until="domcontentloaded")
@@ -405,13 +472,13 @@ def fetch_browser(url: str) -> tuple[str, str]:
 
 def scrape(url: str) -> ScrapeResult:
     result: ScrapeResult | None = None
-    try:
-        page = fetch_html(url)
-        result = parse_payload(page, url)
-    except HomeGone:
-        raise
-    except ScrapeError:
-        page = ""
+    if time.monotonic() >= _http_blocked_until:
+        try:
+            result = parse_payload(fetch_html(url), url)
+        except HomeGone:
+            raise
+        except ScrapeError:
+            pass
     if result and result.complete:
         return result
     try:
