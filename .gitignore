@@ -1,0 +1,12 @@
+.env
+node_modules/
+dist/
+.angular/
+__pycache__/
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+backend/data/app.db*
+frontend/test-results/
+frontend/playwright-report/

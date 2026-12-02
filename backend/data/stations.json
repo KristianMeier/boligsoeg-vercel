@@ -1,0 +1,14 @@
+[
+  {"name": "Bagsværd", "type": "stog", "lat": 55.76162, "lon": 12.45454},
+  {"name": "Stengården", "type": "stog", "lat": 55.75674, "lon": 12.47308},
+  {"name": "Lyngby", "type": "stog", "lat": 55.76920, "lon": 12.50149},
+  {"name": "Buddinge", "type": "stog", "lat": 55.74717, "lon": 12.49419},
+  {"name": "Kildebakke", "type": "stog", "lat": 55.74466, "lon": 12.50793},
+  {"name": "Dynamovej", "type": "letbane", "lat": 55.73466, "lon": 12.45900},
+  {"name": "Gladsaxe Trafikplads", "type": "letbane", "lat": 55.73785, "lon": 12.47385},
+  {"name": "Gladsaxevej", "type": "letbane", "lat": 55.73997, "lon": 12.48544},
+  {"name": "Gladsaxe Rådhus", "type": "letbane", "lat": 55.74302, "lon": 12.49351},
+  {"name": "Gammelmosevej", "type": "letbane", "lat": 55.75635, "lon": 12.49505},
+  {"name": "Lyngby Centrum", "type": "letbane", "lat": 55.77089, "lon": 12.50552},
+  {"name": "Nørgaardsvej", "type": "letbane", "lat": 55.77064, "lon": 12.51308}
+]
