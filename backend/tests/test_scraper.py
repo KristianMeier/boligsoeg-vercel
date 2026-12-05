@@ -172,3 +172,38 @@ def test_real_browser_path_end_to_end(monkeypatch):
         and res.fields["lat"] == 55.737392
         and res.fields["nearest_school"] == "Buddinge Skole"
     )
+
+
+def test_fetch_browser_uses_render_endpoint(monkeypatch):
+    import httpx
+
+    from app.config import get_settings
+
+    s = get_settings()
+    monkeypatch.setattr(s, "render_url", "https://x.test/api/render")
+    monkeypatch.setattr(s, "render_secret", "hemmelig")
+    monkeypatch.setattr(s, "scrape_min_interval_s", 0)
+    seen = {}
+
+    def fake_post(url, json, headers, timeout):
+        seen.update(url=url, body=json, secret=headers["x-render-secret"])
+        return httpx.Response(
+            200, json={"html": "<main>x</main>", "text": "x"}, request=httpx.Request("POST", url)
+        )
+
+    monkeypatch.setattr(scraper.httpx, "post", fake_post)
+    assert scraper.fetch_browser("https://www.boligsiden.dk/adresse/a") == ("<main>x</main>", "x")
+    assert seen["secret"] == "hemmelig" and seen["body"]["url"].endswith("/a")
+
+    monkeypatch.setattr(
+        scraper.httpx, "post", lambda *a, **k: httpx.Response(410, request=httpx.Request("POST", "u"))
+    )
+    with pytest.raises(scraper.HomeGone):
+        scraper.fetch_browser("https://www.boligsiden.dk/adresse/a")
+
+
+def test_postgres_url_normalized():
+    from app.db import normalize_url
+
+    assert normalize_url("postgres://u:p@h/db?sslmode=require").startswith("postgresql+psycopg://u:p@h/db")
+    assert normalize_url("sqlite:///x.db") == "sqlite:///x.db"

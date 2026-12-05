@@ -160,3 +160,38 @@ def test_comparison_and_stations(authed, monkeypatch, fake_ai):
 
 def test_spa_does_not_shadow_api(authed):
     assert authed.get("/api/findes-ikke").status_code == 404
+
+
+def test_process_endpoint_runs_once(authed, monkeypatch, fake_ai):
+    calls = []
+    monkeypatch.setattr(scraper, "scrape", lambda u: calls.append(u) or ScrapeResult(fields=dict(FIELDS)))
+    hid = authed.post("/api/homes", json={"url": URL}).json()["id"]
+    r = authed.post(f"/api/homes/{hid}/process")
+    assert r.status_code == 200 and r.json()["status"] == "active" and r.json()["ai_summary"] == "Fin bolig"
+    assert authed.post(f"/api/homes/{hid}/process").json()["status"] == "active"
+    assert len(calls) == 1
+
+
+def test_refresh_then_process_restores_previous_status(authed, monkeypatch, fake_ai):
+    fake_scrape(monkeypatch)
+    hid = add_sync(authed)
+    authed.post(f"/api/homes/{hid}/refresh")
+    monkeypatch.setattr(scraper, "scrape", lambda u: (_ for _ in ()).throw(scraper.ScrapeError("nede")))
+    h = authed.post(f"/api/homes/{hid}/process").json()
+    assert h["status"] == "active" and "nede" in h["status_message"]
+
+
+def test_stale_pending_is_released(authed, monkeypatch):
+    from app.config import get_settings
+
+    hid = authed.post("/api/homes", json={"url": URL}).json()["id"]
+    monkeypatch.setattr(get_settings(), "pending_timeout_s", -1)
+    h = next(x for x in authed.get("/api/homes").json() if x["id"] == hid)
+    assert h["status"] == "error" and "afbrudt" in h["status_message"]
+
+
+def test_comparison_run_endpoint(authed, monkeypatch, fake_ai):
+    fake_scrape(monkeypatch)
+    add_sync(authed)
+    add_sync(authed, "https://www.boligsiden.dk/adresse/pilevaenget-6-2800-kongens-lyngby")
+    assert authed.post("/api/comparison/run").json()["headline"] == "Konklusion"

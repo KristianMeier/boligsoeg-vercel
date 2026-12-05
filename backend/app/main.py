@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from sqlmodel import Session, col, select
@@ -11,7 +11,7 @@ from sqlmodel import Session, col, select
 from . import geo, service
 from .auth import COOKIE, check_login_throttle, check_password, record_fail, require_auth, set_session
 from .config import BASE_DIR, Settings, get_settings
-from .db import get_engine, get_session, init_db
+from .db import get_session, init_db
 from .models import AddLog, Comparison, Home, utcnow
 from .schemas import ComparisonRead, HomeCreate, HomePatch, HomeRead, LoginIn, StationOut
 
@@ -19,11 +19,6 @@ from .schemas import ComparisonRead, HomeCreate, HomePatch, HomeRead, LoginIn, S
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
-    with Session(get_engine()) as s:  # genstart midt i en hentning efterlader 'pending'
-        for h in s.exec(select(Home).where(Home.status == "pending")):
-            h.status, h.status_message = "error", "Afbrudt af genstart – tryk 'Prøv igen'."
-            s.add(h)
-        s.commit()
     yield
 
 
@@ -81,13 +76,14 @@ def _get_home(s: Session, home_id: int) -> Home:
 
 @api.get("/homes", response_model=list[HomeRead])
 def list_homes(s: Session = Depends(get_session)):
+    service.expire_stale(s)
     homes = list(s.exec(select(Home)))
     homes.sort(key=lambda h: (h.status not in ("active", "pending"), -(h.id or 0)))
     return homes
 
 
 @api.post("/homes", response_model=HomeRead, status_code=202)
-def add_home(body: HomeCreate, bg: BackgroundTasks, s: Session = Depends(get_session)):
+def add_home(body: HomeCreate, s: Session = Depends(get_session)):
     if s.exec(select(Home).where(Home.url == body.url)).first():
         raise HTTPException(409, "Den bolig er allerede tilføjet.")
     if service.too_many_adds(s):
@@ -98,9 +94,22 @@ def add_home(body: HomeCreate, bg: BackgroundTasks, s: Session = Depends(get_ses
     s.add(AddLog())
     s.commit()
     s.refresh(home)
-    if get_settings().enable_background:
-        bg.add_task(service.process_home, home.id or 0)
     return home
+
+
+@api.post("/homes/{home_id}/process", response_model=HomeRead)
+def process_home(home_id: int, s: Session = Depends(get_session)):
+    """Kaldes af frontenden lige efter tilføj/opdater. Kører hentning + Claude synkront
+    (serverless kan ikke køre baggrundsjobs efter svaret) og opdaterer sammenligningen."""
+    home = _get_home(s, home_id)
+    if not service.claim(s, home_id):
+        s.refresh(home)
+        return home
+    previous = home.raw_snapshot.get("previous_status") if home.raw_snapshot else None
+    service.process_home(home_id, previous)
+    service.run_comparison()
+    s.expire_all()
+    return _get_home(s, home_id)
 
 
 @api.get("/homes/{home_id}", response_model=HomeRead)
@@ -121,17 +130,15 @@ def patch_home(home_id: int, body: HomePatch, s: Session = Depends(get_session))
 
 
 @api.post("/homes/{home_id}/refresh", response_model=HomeRead, status_code=202)
-def refresh_home(home_id: int, bg: BackgroundTasks, s: Session = Depends(get_session)):
+def refresh_home(home_id: int, s: Session = Depends(get_session)):
     home = _get_home(s, home_id)
     if home.status == "pending":
         return home
-    previous = home.status
-    home.status = "pending"
+    home.raw_snapshot = {**(home.raw_snapshot or {}), "previous_status": home.status}
+    home.status, home.status_message, home.updated_at = "pending", None, utcnow()
     s.add(home)
     s.commit()
     s.refresh(home)
-    if get_settings().enable_background:
-        bg.add_task(service.process_home, home.id or 0, previous)
     return home
 
 
@@ -139,7 +146,6 @@ def refresh_home(home_id: int, bg: BackgroundTasks, s: Session = Depends(get_ses
 def delete_home(home_id: int, s: Session = Depends(get_session)):
     s.delete(_get_home(s, home_id))
     s.commit()
-    service.schedule_comparison()
     return Response(status_code=204)
 
 
@@ -147,6 +153,11 @@ def delete_home(home_id: int, s: Session = Depends(get_session)):
 def get_comparison(s: Session = Depends(get_session)):
     row = s.exec(select(Comparison).order_by(col(Comparison.id).desc())).first()
     return row or ComparisonRead()
+
+
+@api.post("/comparison/run", response_model=ComparisonRead)
+def run_comparison():
+    return service.run_comparison() or ComparisonRead()
 
 
 @api.get("/stations", response_model=list[StationOut])

@@ -1,0 +1,9 @@
+# Til Vercels Python-funktion (api/index.py). Playwright er udeladt: Chromium kører i api/render.js.
+fastapi>=0.115
+sqlmodel>=0.0.22
+httpx>=0.27
+anthropic>=0.40
+itsdangerous>=2.2
+pydantic>=2.7
+pydantic-settings>=2.4
+psycopg[binary]>=3.2

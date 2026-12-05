@@ -16,10 +16,21 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///data/app.db"
     static_dir: str = ""
     max_adds_per_day: int = 30
-    comparison_debounce_s: float = 5.0
     scrape_min_interval_s: float = 2.0
     chromium_path: str = ""  # valgfri: eksisterende Chromium-binær til Playwright
-    enable_background: bool = True  # slås fra i tests
+    # Vercel: headless Chromium kører i en separat Node-funktion (/api/render)
+    render_url: str = ""
+    render_secret: str = ""
+    vercel_project_production_url: str = ""
+    pending_timeout_s: int = 360
+
+    @property
+    def render_endpoint(self) -> str:
+        if self.render_url:
+            return self.render_url
+        if self.vercel_project_production_url:
+            return f"https://{self.vercel_project_production_url}/api/render"
+        return ""
 
     @property
     def secret(self) -> str:

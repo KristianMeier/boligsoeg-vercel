@@ -3,7 +3,7 @@
 Fælles webapp til to personer, der leder efter bolig. Indsæt et link fra Boligsiden → appen henter data,
 får Claude til at vurdere boligen og viser alle boliger på kort og i en sorterbar sammenligningstabel.
 
-Stack: FastAPI + SQLModel/SQLite · Anthropic SDK · Angular 22 (signals) · MapLibre/OpenFreeMap · én Docker-container.
+Stack: FastAPI + SQLModel/Postgres (SQLite lokalt) · Anthropic SDK · Angular 22 (signals) · MapLibre/OpenFreeMap · én Docker-container.
 
 ## Kør lokalt
 
@@ -30,11 +30,28 @@ docker run --env-file .env -p 8000:8000 -v boligjagt-data:/data boligjagt
 Åbn http://localhost:8000. Databasen ligger i volumen `/data`. Dockerfilen kører `scripts/update_stations.py`
 ved build (Overpass); fejler det, bruges den medfølgende `data/stations.json`. Appen kalder aldrig Overpass i runtime.
 
-## Deploy (Render / Railway / Fly.io)
+## Deploy på Vercel (primært)
 
-Deploy Dockerfilen. Sæt miljøvariablerne `ANTHROPIC_API_KEY`, `APP_PASSWORD` (og gerne `SESSION_SECRET`),
-og montér en persistent disk på `/data` – ellers mistes boliger ved hver deploy. Platformens `PORT` respekteres.
-Kør kun én instans (SQLite). Tilføjelser er begrænset til 30 pr. døgn for at beskytte API-nøglen.
+Repoet er koblet til Vercel; hvert push til `main` deployer. Opbygning:
+
+- `frontend/` bygges statisk (`npm run build` i roden) og serveres fra Vercels CDN.
+- `api/index.py` er FastAPI-backenden som Python-funktion (alle `/api/*`-kald, max 300 s).
+- `api/render.js` er en Node-funktion med headless Chromium (`@sparticuz/chromium` + `puppeteer-core`),
+  som backenden kalder for at hente Boligsiden-sider. Den kræver `x-render-secret` og henter kun boligsiden.dk.
+- Databasen er Postgres (Neon via Vercel Marketplace). Tabellerne oprettes automatisk ved første kald.
+- Serverless kan ikke køre baggrundsjobs, så frontenden kalder `POST /api/homes/{id}/process` lige efter
+  tilføj/opdater (hentning + Claude kører i det kald) og `POST /api/comparison/run` efter sletning.
+  En bolig der hænger i `pending` i mere end 6 min. frigives automatisk.
+
+Miljøvariabler i Vercel: `DATABASE_URL` (sættes af Neon), `ANTHROPIC_API_KEY`, `APP_PASSWORD`,
+`SESSION_SECRET`, `RENDER_SECRET`. Backenden finder render-funktionen via `VERCEL_PROJECT_PRODUCTION_URL`
+(eller `RENDER_URL`).
+
+## Deploy med Docker (Render / Railway / Fly.io)
+
+Dockerfilen virker stadig. Sæt `ANTHROPIC_API_KEY`, `APP_PASSWORD` (og gerne `SESSION_SECRET`), og montér en
+persistent disk på `/data` (SQLite) – eller sæt `DATABASE_URL` til en Postgres. Platformens `PORT` respekteres.
+Tilføjelser er begrænset til 30 pr. døgn for at beskytte API-nøglen.
 
 ## Test og kvalitet
 

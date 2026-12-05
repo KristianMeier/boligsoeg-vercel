@@ -452,14 +452,37 @@ def fetch_html(url: str) -> str:
 
 
 def fetch_browser(url: str) -> tuple[str, str]:
-    """Returnerer (html, main.innerText) via headless Chromium."""
+    """Returnerer (html, main.innerText) via headless Chromium.
+
+    På Vercel kører Chromium i Node-funktionen /api/render; lokalt/Docker bruges Playwright direkte.
+    """
+    settings = get_settings()
+    _throttle()
+    if endpoint := settings.render_endpoint:
+        try:
+            r = httpx.post(
+                endpoint,
+                json={"url": url},
+                headers={"x-render-secret": settings.render_secret},
+                timeout=90,
+            )
+        except httpx.HTTPError as exc:
+            raise ScrapeError(f"Browser-tjenesten svarede ikke: {exc}") from exc
+        if r.status_code == 410:
+            raise HomeGone("Boligen findes ikke længere på Boligsiden.")
+        if r.status_code >= 400:
+            try:
+                detail = r.json().get("error", r.text[:200])
+            except ValueError:
+                detail = r.text[:200]
+            raise ScrapeError(f"Browser-hentning fejlede ({r.status_code}): {detail}")
+        data = r.json()
+        return data["html"], data["text"]
+
     from playwright.sync_api import sync_playwright
 
-    _throttle()
     with sync_playwright() as p:
-        browser = p.chromium.launch(
-            args=["--no-sandbox"], executable_path=get_settings().chromium_path or None
-        )
+        browser = p.chromium.launch(args=["--no-sandbox"], executable_path=settings.chromium_path or None)
         try:
             page = browser.new_page(user_agent=UA, locale="da-DK")
             page.goto(url, timeout=int(TIMEOUT * 1000), wait_until="domcontentloaded")

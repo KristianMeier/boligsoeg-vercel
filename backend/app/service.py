@@ -6,6 +6,7 @@ import logging
 import threading
 from datetime import timedelta
 
+from sqlalchemy import update
 from sqlmodel import Session, col, select
 
 from . import enrich, geo, scraper
@@ -87,27 +88,41 @@ def process_home(home_id: int, previous_status: str | None = None) -> None:
             home.updated_at = utcnow()
             s.add(home)
             s.commit()
-    schedule_comparison()
+
+
+PROCESSING = "Henter boligen…"
+
+
+def claim(s: Session, home_id: int) -> bool:
+    """Sikrer at kun ét kald behandler en 'pending' bolig (serverless kan kalde parallelt)."""
+    res = s.exec(  # type: ignore[call-overload]
+        update(Home)
+        .where(col(Home.id) == home_id, col(Home.status) == "pending", col(Home.status_message).is_(None))
+        .values(status_message=PROCESSING, updated_at=utcnow())
+    )
+    s.commit()
+    return bool(res.rowcount)
+
+
+def expire_stale(s: Session) -> None:
+    """En funktion der blev afbrudt (timeout/deploy) efterlader 'pending' – frigiv den."""
+    limit = utcnow() - timedelta(seconds=get_settings().pending_timeout_s)
+    changed = False
+    for h in s.exec(select(Home).where(Home.status == "pending")):
+        updated = h.updated_at if h.updated_at.tzinfo else h.updated_at.replace(tzinfo=limit.tzinfo)
+        if updated < limit:
+            had_data = h.price is not None
+            h.status = str(h.raw_snapshot.get("previous_status") or "active") if had_data else "error"
+            h.status_message = "Hentningen blev afbrudt – tryk 'Prøv igen'."
+            s.add(h)
+            changed = True
+    if changed:
+        s.commit()
 
 
 # ----------------------------------------------------------- sammenligning
 
-_timer: threading.Timer | None = None
-_timer_lock = threading.Lock()
 _run_lock = threading.Lock()
-
-
-def schedule_comparison() -> None:
-    settings = get_settings()
-    if not settings.enable_background:
-        return
-    global _timer
-    with _timer_lock:
-        if _timer:
-            _timer.cancel()
-        _timer = threading.Timer(settings.comparison_debounce_s, run_comparison)
-        _timer.daemon = True
-        _timer.start()
 
 
 def run_comparison() -> Comparison | None:

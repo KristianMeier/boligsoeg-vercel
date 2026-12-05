@@ -10,3 +10,6 @@ __pycache__/
 backend/data/app.db*
 frontend/test-results/
 frontend/playwright-report/
+.vercel
+.env*.local
+*.egg-info/

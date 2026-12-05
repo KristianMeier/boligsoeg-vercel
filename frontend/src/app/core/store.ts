@@ -113,6 +113,7 @@ export class Store {
     this.homes.update((l) => [home, ...l]);
     this.watchComparisonUntil = Date.now() + 90_000;
     this.schedule();
+    this.process(home.id);
     return home;
   }
 
@@ -126,6 +127,20 @@ export class Store {
     const updated = await firstValueFrom(this.http.post<Home>(`${API}/homes/${id}/refresh`, {}));
     this.homes.update((l) => l.map((h) => (h.id === id ? updated : h)));
     this.schedule();
+    this.process(id);
+  }
+
+  /**
+   * Serveren kan ikke køre baggrundsjobs (serverless), så frontenden starter hentning + Claude
+   * med et langt kald. Polling viser imens status; fejl her opfanges af polling/timeout på serveren.
+   */
+  private process(id: number): void {
+    firstValueFrom(this.http.post<Home>(`${API}/homes/${id}/process`, {}))
+      .then((h) => {
+        this.homes.update((l) => l.map((x) => (x.id === id ? h : x)));
+        return this.loadComparison();
+      })
+      .catch(() => undefined);
   }
 
   async remove(id: number): Promise<void> {
@@ -134,6 +149,9 @@ export class Store {
     if (this.selectedId() === id) this.selectedId.set(null);
     this.watchComparisonUntil = Date.now() + 90_000;
     this.schedule();
+    firstValueFrom(this.http.post<Comparison>(`${API}/comparison/run`, {}))
+      .then((c) => this.comparison.set(c))
+      .catch(() => undefined);
   }
 
   select(id: number | null): void {
