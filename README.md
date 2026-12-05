@@ -42,6 +42,10 @@ Repoet er koblet til Vercel; hvert push til `main` deployer. Opbygning:
 - Serverless kan ikke køre baggrundsjobs, så frontenden kalder `POST /api/homes/{id}/process` lige efter
   tilføj/opdater (hentning + Claude kører i det kald) og `POST /api/comparison/run` efter sletning.
   En bolig der hænger i `pending` i mere end 6 min. frigives automatisk.
+- **Cloudflare blokerer Vercels IP'er** (testet dec. 2026: 403 "Et øjeblik …" også i headless Chromium). Appen
+  forsøger ikke at omgå det. I stedet viser detaljevisningen "Indsæt sidens tekst manuelt": åbn boligen på
+  Boligsiden, Ctrl+A, Ctrl+C, indsæt → `POST /api/homes/{id}/text` parser teksten (samme parser som før),
+  slår koordinater op via DAWA og kører Claude-vurderingen.
 
 Miljøvariabler i Vercel: `DATABASE_URL` (sættes af Neon), `ANTHROPIC_API_KEY`, `APP_PASSWORD`,
 `SESSION_SECRET`, `RENDER_SECRET`. Backenden finder render-funktionen via `VERCEL_PROJECT_PRODUCTION_URL`

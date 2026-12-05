@@ -195,3 +195,17 @@ def test_comparison_run_endpoint(authed, monkeypatch, fake_ai):
     add_sync(authed)
     add_sync(authed, "https://www.boligsiden.dk/adresse/pilevaenget-6-2800-kongens-lyngby")
     assert authed.post("/api/comparison/run").json()["headline"] == "Konklusion"
+
+
+def test_home_from_pasted_text(authed, monkeypatch, fake_ai):
+    monkeypatch.setattr(
+        scraper, "scrape", lambda u: (_ for _ in ()).throw(scraper.ScrapeError(scraper.BLOCKED_MSG))
+    )
+    monkeypatch.setattr(scraper, "geocode", lambda a, z: (55.73, 12.50))
+    hid = authed.post("/api/homes", json={"url": URL}).json()["id"]
+    h = authed.post(f"/api/homes/{hid}/process").json()
+    assert h["status"] == "error" and "Ctrl+A" in h["status_message"]
+    text = "Vandtårnsvej 38\n2860 Søborg\n6.495.000 kr.\nBoligareal: 112 m²\n4 værelser\n"
+    h = authed.post(f"/api/homes/{hid}/text", json={"text": text}).json()
+    assert h["status"] == "active" and h["price"] == 6495000 and h["ai_summary"] == "Fin bolig"
+    assert authed.post(f"/api/homes/{hid}/text", json={"text": "kort"}).status_code == 422

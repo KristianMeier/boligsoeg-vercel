@@ -40,8 +40,9 @@ export default async function handler(req, res) {
     if (status === 404 || status === 410) return bad(res, 410, 'gone');
 
     // Cloudflare-udfordringen ("Just a moment…") løser sig selv i en rigtig browser; vent på <main>.
+    // Ved 403 er det en Cloudflare-blokering; giv den kort tid og svar hurtigt, så brugeren kan indsætte teksten.
     try {
-      await page.waitForSelector('main', { timeout: 25000 });
+      await page.waitForSelector('main', { timeout: status === 403 ? 8000 : 25000 });
     } catch {
       const title = await page.title();
       return bad(res, 502, `no <main> on page (status ${status}, title "${title}")`);

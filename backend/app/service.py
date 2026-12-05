@@ -47,7 +47,7 @@ def apply_ai(home: Home, ai: enrich.HomeAI) -> None:
     home.ai_questions_for_viewing = ai.questions_for_viewing
 
 
-def process_home(home_id: int, previous_status: str | None = None) -> None:
+def process_home(home_id: int, previous_status: str | None = None, text: str | None = None) -> None:
     """Kører i baggrunden. Gemmer altid boligen, også hvis Claude fejler."""
     with Session(get_engine()) as s:
         home = s.get(Home, home_id)
@@ -56,7 +56,7 @@ def process_home(home_id: int, previous_status: str | None = None) -> None:
         had_data = home.price is not None
         description = area_stats = None
         try:
-            result = scraper.scrape(home.url)
+            result = scraper.from_text(home.url, text) if text else scraper.scrape(home.url)
             apply_scrape(home, result)
             description, area_stats = result.description, result.area_stats
         except scraper.HomeGone as exc:

@@ -25,6 +25,10 @@ UA = (
     "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 )
 TIMEOUT = 20.0
+BLOCKED_MSG = (
+    "Boligsiden blokerede automatisk hentning. "
+    "Åbn boligen, kopiér hele siden (Ctrl+A, Ctrl+C) og indsæt teksten her."
+)
 
 PROPERTY_TYPES = {
     "terraced house": "Rækkehus",
@@ -472,9 +476,11 @@ def fetch_browser(url: str) -> tuple[str, str]:
             raise HomeGone("Boligen findes ikke længere på Boligsiden.")
         if r.status_code >= 400:
             try:
-                detail = r.json().get("error", r.text[:200])
+                detail = str(r.json().get("error", r.text[:200]))
             except ValueError:
                 detail = r.text[:200]
+            if "status 403" in detail or "øjeblik" in detail.lower() or "moment" in detail.lower():
+                raise ScrapeError(BLOCKED_MSG)
             raise ScrapeError(f"Browser-hentning fejlede ({r.status_code}): {detail}")
         data = r.json()
         return data["html"], data["text"]
@@ -512,6 +518,8 @@ def scrape(url: str) -> ScrapeResult:
         if result and result.fields.get("price") and result.fields.get("housing_area"):
             _ensure_coordinates(result)
             return result  # delvis data er bedre end ingenting
+        if isinstance(exc, ScrapeError) and exc.args and exc.args[0] == BLOCKED_MSG:
+            raise
         raise ScrapeError(f"Kunne ikke læse boligen ({exc}).") from exc
     browser_payload = parse_payload(html, url)
     merged = merge(merge(result, browser_payload) if browser_payload else result, parse_text(text, html, url))
@@ -519,6 +527,26 @@ def scrape(url: str) -> ScrapeResult:
         raise ScrapeError("Kunne ikke finde pris og areal på siden.")
     _ensure_coordinates(merged)
     return merged
+
+
+def from_text(url: str, text: str) -> ScrapeResult:
+    """Fallback når Boligsiden blokerer: brugeren har kopieret sidens tekst (Ctrl+A, Ctrl+C) ind."""
+    text = text.replace("\r\n", "\n").replace("\xa0", " ")
+    slug_addr = address_from_slug(slug_from_url(url))
+    # En hel-side-kopi starter med menu/header: start ved adresselinjen, så pris/adresse findes først.
+    if slug_addr and (m := re.search(rf"^[^\n]+\n{slug_addr[1]} [^\n]+$", text, re.M)):
+        text = text[max(0, m.start() - 200) :]
+    res = parse_text(text, "", url)
+    f = res.fields
+    if not (f.get("price") and f.get("housing_area")):
+        raise ScrapeError(
+            "Kunne ikke finde pris og boligareal i teksten. Kopiér hele siden (Ctrl+A, Ctrl+C) og prøv igen."
+        )
+    if slug_addr and (not f.get("address") or f.get("postal_code") != slug_addr[1]):
+        f["address"], f["postal_code"], f["city"] = slug_addr
+    res.raw["source"] = "pasted"
+    _ensure_coordinates(res)
+    return res
 
 
 def geocode(address: str, postal_code: str) -> tuple[float, float] | None:

@@ -207,3 +207,25 @@ def test_postgres_url_normalized():
 
     assert normalize_url("postgres://u:p@h/db?sslmode=require").startswith("postgresql+psycopg://u:p@h/db")
     assert normalize_url("sqlite:///x.db") == "sqlite:///x.db"
+
+
+@pytest.mark.parametrize("fx", sorted(p.name for p in FX.glob("real-*.txt")))
+def test_from_pasted_full_page(fx, monkeypatch):
+    """Hel-side-kopi (menu foran, 'lignende boliger' bagefter) giver samme kernefelter som main-teksten."""
+    monkeypatch.setattr(scraper, "geocode", lambda a, z: (55.7, 12.5))
+    slug = fx.removeprefix("real-").removesuffix(".txt")
+    url = f"https://www.boligsiden.dk/adresse/{slug}"
+    main = (FX / fx).read_text(encoding="utf-8")
+    pasted = (
+        "Boligsiden\nKøb\nSælg\n" * 30 + main + "\nLignende boliger\nAndenvej 1\n2800 Lyngby\n9.999.999 kr.\n"
+    )
+    want = scraper.parse_text(main).fields
+    got = scraper.from_text(url, pasted).fields
+    for k in ("price", "housing_area", "postal_code", "rooms"):
+        assert got.get(k) == want.get(k), k
+    assert got["lat"] == 55.7
+
+
+def test_from_text_without_price_fails():
+    with pytest.raises(scraper.ScrapeError, match="pris og boligareal"):
+        scraper.from_text("https://www.boligsiden.dk/adresse/a-1-2800-x", "intet brugbart her " * 10)

@@ -86,6 +86,24 @@ import { Stars } from './stars';
           <p class="error" role="alert">{{ error() }}</p>
         }
 
+        @if (h.status !== 'pending') {
+          <details class="paste" [open]="h.status === 'error'">
+            <summary>Indsæt sidens tekst manuelt</summary>
+            <p class="muted">
+              Boligsiden blokerer ofte automatisk hentning. Åbn boligen på Boligsiden, tryk Ctrl+A og Ctrl+C, og indsæt
+              teksten her.
+            </p>
+            <textarea
+              rows="5"
+              aria-label="Tekst fra Boligsiden"
+              [ngModel]="pasted()"
+              (ngModelChange)="pasted.set($event)"
+              placeholder="Indsæt hele siden her…"
+            ></textarea>
+            <button class="btn" [disabled]="pasted().trim().length < 50" (click)="usePasted(h.id)">Brug teksten</button>
+          </details>
+        }
+
         <div class="actions">
           <a class="btn" [href]="h.url" target="_blank" rel="noopener">Åbn på Boligsiden</a>
           <button class="btn" (click)="refresh(h.id)">{{ h.ai_summary ? 'Opdatér data' : 'Prøv igen' }}</button>
@@ -100,6 +118,7 @@ export class Detail {
   readonly home = this.store.selected;
   readonly note = signal('');
   readonly error = signal('');
+  readonly pasted = signal('');
   readonly fmtKr = fmtKr;
   readonly fmtM2 = fmtM2;
   readonly fmtKrM2 = fmtKrM2;
@@ -143,6 +162,13 @@ export class Detail {
   }
 
   refresh = (id: number) => this.safe(() => this.store.refresh(id));
+
+  usePasted = (id: number) =>
+    this.safe(async () => {
+      const text = this.pasted();
+      this.pasted.set('');
+      await this.store.fromText(id, text);
+    });
 
   remove(id: number): Promise<void> {
     return confirm('Fjern denne bolig fra listen?') ? this.safe(() => this.store.remove(id)) : Promise.resolve();

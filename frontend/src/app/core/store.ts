@@ -130,6 +130,19 @@ export class Store {
     this.process(id);
   }
 
+  /** Fallback når Boligsiden blokerer automatisk hentning: brugeren indsætter sidens tekst. */
+  async fromText(id: number, text: string): Promise<void> {
+    this.homes.update((l) => l.map((h) => (h.id === id ? { ...h, status: 'pending', status_message: null } : h)));
+    this.schedule();
+    try {
+      const updated = await firstValueFrom(this.http.post<Home>(`${API}/homes/${id}/text`, { text }));
+      this.homes.update((l) => l.map((h) => (h.id === id ? updated : h)));
+      await this.loadComparison().catch(() => undefined);
+    } finally {
+      await this.loadHomes().catch(() => undefined);
+    }
+  }
+
   /**
    * Serveren kan ikke køre baggrundsjobs (serverless), så frontenden starter hentning + Claude
    * med et langt kald. Polling viser imens status; fejl her opfanges af polling/timeout på serveren.

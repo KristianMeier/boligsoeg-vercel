@@ -13,7 +13,7 @@ from .auth import COOKIE, check_login_throttle, check_password, record_fail, req
 from .config import BASE_DIR, Settings, get_settings
 from .db import get_session, init_db
 from .models import AddLog, Comparison, Home, utcnow
-from .schemas import ComparisonRead, HomeCreate, HomePatch, HomeRead, LoginIn, StationOut
+from .schemas import ComparisonRead, HomeCreate, HomePatch, HomeRead, HomeText, LoginIn, StationOut
 
 
 @asynccontextmanager
@@ -114,6 +114,26 @@ def process_home(home_id: int, s: Session = Depends(get_session)):
 
 @api.get("/homes/{home_id}", response_model=HomeRead)
 def get_home(home_id: int, s: Session = Depends(get_session)):
+    return _get_home(s, home_id)
+
+
+@api.post("/homes/{home_id}/text", response_model=HomeRead)
+def home_from_text(home_id: int, body: HomeText, s: Session = Depends(get_session)):
+    """Fallback: brugeren indsætter sidens tekst, når Boligsiden blokerer automatisk hentning."""
+    home = _get_home(s, home_id)
+    if home.status == "pending" and home.status_message == service.PROCESSING:
+        raise HTTPException(409, "Boligen hentes allerede – vent et øjeblik.")
+    if home.status != "pending":
+        home.raw_snapshot = {**(home.raw_snapshot or {}), "previous_status": home.status}
+    home.status, home.status_message, home.updated_at = "pending", None, utcnow()
+    s.add(home)
+    s.commit()
+    if not service.claim(s, home_id):
+        raise HTTPException(409, "Boligen hentes allerede – vent et øjeblik.")
+    previous = home.raw_snapshot.get("previous_status") if home.raw_snapshot else None
+    service.process_home(home_id, previous, text=body.text)
+    service.run_comparison()
+    s.expire_all()
     return _get_home(s, home_id)
 
 

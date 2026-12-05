@@ -598,3 +598,19 @@ tr.sel td.best {
 .login-card .btn {
   margin-top: 1rem;
 }
+.paste {
+  margin-top: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.75rem 0.75rem;
+}
+.paste summary {
+  cursor: pointer;
+  font-weight: 600;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+.paste textarea {
+  margin: 0.5rem 0;
+}

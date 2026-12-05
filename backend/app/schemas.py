@@ -25,6 +25,10 @@ class LoginIn(BaseModel):
     password: str
 
 
+class HomeText(BaseModel):
+    text: str = Field(min_length=50, max_length=300_000)
+
+
 class HomeCreate(BaseModel):
     url: str
 
