@@ -42,6 +42,8 @@ def set_session(response: Response, request: Request, settings: Settings) -> Non
 
 
 def require_auth(request: Request, settings: Settings = Depends(get_settings)) -> None:
+    if not settings.app_password:
+        return  # åben app: ingen APP_PASSWORD sat
     token = request.cookies.get(COOKIE)
     if not token or not settings.secret:
         raise HTTPException(401, "Du skal logge ind.")

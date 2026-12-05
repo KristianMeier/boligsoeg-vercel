@@ -209,3 +209,11 @@ def test_home_from_pasted_text(authed, monkeypatch, fake_ai):
     h = authed.post(f"/api/homes/{hid}/text", json={"text": text}).json()
     assert h["status"] == "active" and h["price"] == 6495000 and h["ai_summary"] == "Fin bolig"
     assert authed.post(f"/api/homes/{hid}/text", json={"text": "kort"}).status_code == 422
+
+
+def test_open_mode_without_password(client, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "app_password", "")
+    assert client.get("/api/session").json() == {"ok": True, "open": True}
+    assert client.get("/api/homes").status_code == 200

@@ -63,8 +63,8 @@ def logout(response: Response):
 
 
 @api.get("/session")
-def session_check() -> dict[str, bool]:
-    return {"ok": True}
+def session_check(settings: Settings = Depends(get_settings)) -> dict[str, bool]:
+    return {"ok": True, "open": not settings.app_password}
 
 
 def _get_home(s: Session, home_id: int) -> Home:

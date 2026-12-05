@@ -14,7 +14,9 @@ import { Observations } from './observations';
   template: `
     <header class="topbar">
       <span class="brand">Boligjagt</span>
-      <button class="btn" (click)="store.logout()">Log ud</button>
+      @if (!store.open()) {
+        <button class="btn" (click)="store.logout()">Log ud</button>
+      }
     </header>
     <main class="page">
       <app-add-bar />

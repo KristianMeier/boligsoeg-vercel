@@ -26,6 +26,8 @@ export class Store {
 
   /** null = ukendt endnu */
   readonly authed = signal<boolean | null>(null);
+  /** true når serveren ikke kræver adgangskode */
+  readonly open = signal(false);
   readonly homes = signal<Home[]>([]);
   readonly comparison = signal<Comparison | null>(null);
   readonly stations = signal<Station[]>([]);
@@ -41,7 +43,8 @@ export class Store {
 
   async checkSession(): Promise<void> {
     try {
-      await firstValueFrom(this.http.get(`${API}/session`));
+      const s = await firstValueFrom(this.http.get<{ open?: boolean }>(`${API}/session`));
+      this.open.set(!!s?.open);
       this.authed.set(true);
       await this.start();
     } catch {

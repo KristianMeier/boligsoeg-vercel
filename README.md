@@ -47,7 +47,7 @@ Repoet er koblet til Vercel; hvert push til `main` deployer. Opbygning:
   Boligsiden, Ctrl+A, Ctrl+C, indsæt → `POST /api/homes/{id}/text` parser teksten (samme parser som før),
   slår koordinater op via DAWA og kører Claude-vurderingen.
 
-Miljøvariabler i Vercel: `DATABASE_URL` (sættes af Neon), `ANTHROPIC_API_KEY`, `APP_PASSWORD`,
+Miljøvariabler i Vercel: `DATABASE_URL` (sættes af Neon), `ANTHROPIC_API_KEY`, `APP_PASSWORD` (valgfri; uden den er der intet login),
 `SESSION_SECRET`, `RENDER_SECRET`. Backenden finder render-funktionen via `VERCEL_PROJECT_PRODUCTION_URL`
 (eller `RENDER_URL`).
 
